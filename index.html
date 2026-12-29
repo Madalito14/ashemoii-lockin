@@ -28,4 +28,49 @@ $('walletForm').onsubmit=e=>{e.preventDefault();try{if(!walletOK)throw Error('Wa
 $('goalForm').onsubmit=e=>{e.preventDefault();try{const id=$('editGoal').value,target=cents($('goalTarget').value),name=$('goalName').value.trim(),due=$('goalDate').value,b=balances(id);if(!name||!Number.isSafeInteger(target)||target<=0||target<b.saved+b.paid)throw Error('Target must cover existing savings and payments');saveWallet({...wallet,goals:wallet.goals.map(g=>g.id===id?{id,name,target,due}:g)});renderWallet();editLoad();$('walletStatus').textContent='Goal updated.'}catch(e){$('walletStatus').textContent=e.message}};
 $('walletBackup').onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify({records:data,wallet},null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='ashemoii-full-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
 renderWallet();editLoad();
+</script><script>
+(function(){
+ const byId=id=>document.getElementById(id),status=byId('restoreStatus');
+ function downloadBackup(){
+  try{
+   const records=JSON.parse(localStorage.getItem('ashemoii-lockin-v1')||'{}');
+   const wallet=JSON.parse(localStorage.getItem('ashemoii-wallets-v2')||'{"goals":[],"tx":[]}');
+   const payload={format:'ashemoii-lockin-backup',version:1,exportedAt:new Date().toISOString(),records,wallet};
+   const url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}));
+   const a=document.createElement('a');a.href=url;a.download='ashemoii-lockin-backup-'+new Date().toISOString().slice(0,10)+'.json';a.click();
+   setTimeout(()=>URL.revokeObjectURL(url),1500);
+   status.textContent='Complete backup downloaded. Store a copy outside this app, preferably Google Drive.';
+  }catch(e){status.textContent='Backup failed: '+e.message;}
+ }
+ byId('downloadFullBackup').addEventListener('click',downloadBackup);
+ byId('restoreBackupFile').addEventListener('change',async function(){
+  const file=this.files&&this.files[0];if(!file)return;
+  try{
+   const parsed=JSON.parse(await file.text()),incoming=parsed.records||parsed.data;
+   const incomingWallet=parsed.wallet||null;
+   if(!incoming||typeof incoming!=='object'||Array.isArray(incoming))throw Error('No valid daily records found.');
+   for(const [date,row] of Object.entries(incoming)){
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!row||typeof row!=='object')throw Error('Invalid daily record format.');
+    for(const k of ['revenue','expenses','withdrawals'])if(row[k]!==null&&row[k]!==undefined&&(!Number.isFinite(Number(row[k]))||Number(row[k])<0))throw Error('Invalid amount in '+date+'.');
+   }
+   const current=JSON.parse(localStorage.getItem('ashemoii-lockin-v1')||'{}'),merged={...incoming,...current};
+   let walletMerged=null;
+   if(incomingWallet&&Array.isArray(incomingWallet.goals)&&Array.isArray(incomingWallet.tx)){
+    const currentWallet=JSON.parse(localStorage.getItem('ashemoii-wallets-v2')||'{"goals":[],"tx":[]}'),goals=[...(currentWallet.goals||[])],tx=[...(currentWallet.tx||[])];
+    for(const g of incomingWallet.goals)if(g&&g.id&&!goals.some(x=>x.id===g.id))goals.push(g);
+    for(const t of incomingWallet.tx)if(t&&!tx.some(x=>JSON.stringify(x)===JSON.stringify(t)))tx.push(t);
+    walletMerged={goals,tx};
+   }
+   localStorage.setItem('ashemoii-lockin-v1',JSON.stringify(merged));
+   if(walletMerged)localStorage.setItem('ashemoii-wallets-v2',JSON.stringify(walletMerged));
+   status.textContent='Restore complete. Existing records were preserved where dates overlap. Reloading…';
+   setTimeout(()=>location.reload(),1200);
+  }catch(e){status.textContent='Restore stopped: '+e.message;}
+  finally{this.value='';}
+ });
+ try{
+  const records=JSON.parse(localStorage.getItem('ashemoii-lockin-v1')||'{}'),wallet=JSON.parse(localStorage.getItem('ashemoii-wallets-v2')||'{"tx":[]}');
+  byId('backupHealth').textContent=Object.keys(records).length+' daily records visible on this device · '+((wallet.tx||[]).length)+' wallet transactions. Export backups regularly.';
+ }catch(e){byId('backupHealth').textContent='Unable to read local record counts.';}
+})();
 </script></html>
